@@ -166,9 +166,11 @@ Execution-based evidence is A-tier. Test results, console output. Show the exact
 
 Give each experiment an ID (`E1`, `E2`, ...) with four one-line fields: **Question**, **Setting** (what was run, and how it differs from what is implemented), **Result**, **Verdict** (adopted, rejected, or superseded by `E<k>`). Keep rejected experiments; they show why the winner won. Put the setting in each figure's title so the figure reads without the text around it.
 
+An `E<k>` that answers a research question (which model or baseline is better) instead of deciding this change belongs to a scientific experiment: call the Skill tool with "experiment", and link its record from the PR body.
+
 #### Where evidence lives
 
-Persist it in the repo under `docs/prs/<n>-<slug>/`, one folder per PR, so it is browsable and can be turned into slides or artifacts for collaborators:
+Persist it in the repo under `docs/prs/<n>-<slug>/`, one folder per PR, so it is browsable and can be turned into slides or artifacts for collaborators. Measurements taken on the issue before the PR exists go here too, with their scripts, never in a scratch directory outside the repo:
 
 - `README.md`: the experiments in run order, each self-contained (question, figure, result, verdict), plus provenance: script, run id, commit, input samples.
 - Figures named `E<k>_<what>.png`.

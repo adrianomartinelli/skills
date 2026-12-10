@@ -58,6 +58,10 @@ No. It writes the body at one point in time, and a PR that changes under review 
 
 Everything except the screenshot. The screenshot is the strongest evidence only when the change is visual. For a migration, a background job or a refactor, the evidence is the exact test that failed before and passes now, or the console output that changed. "Tests are green" on its own is a claim, not a before and after.
 
+**Where do measurements go: the PR, or an experiment?**
+
+It depends on what the measurement decides. A measurement that decides this change, such as a speedup, a GPU utilization gain or an output that must stay the same, goes in the PR's evidence folder, `docs/prs/<n>-<slug>/`, with its scripts. That holds for measurements taken on the issue before the PR exists, too. A comparison that answers a research question, such as which model or baseline is better, is a scientific experiment with its own issue and record. The PR body links that record.
+
 **Can it mark the body as written by an LLM?**
 
 Not by itself. One user's approach is a standing instruction in the repo's agent docs that every issue, comment, and PR the agent writes ends with a disclosure line. That rule belongs in the repo, where it covers everything the agent posts, rather than in a template for one kind of document.
