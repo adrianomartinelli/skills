@@ -32,11 +32,11 @@ Communication to and from subagents should be sparse. Communicate primarily thro
    - merges the integration branch tip into its own branch before reporting done;
    - lists in its report every deviation from the ticket, assumption, decision and workaround, as debrief ledger entries. Its worktree is deleted at cleanup, so it never writes a ledger itself; you add the entries to yours.
 
-5. Once an **implementer subagent** completes, merge its work to the integration branch with a **merger subagent**.
+5. Once an **implementer subagent** completes, call the Skill tool with `review-loop`: the ticket is the request, the integration branch is the base, and the implementer subagent is the implementer. Add the loop's report to the implementer's. Then have the implementer merge the integration branch tip into its branch again, and merge its work to the integration branch with a **merger subagent**.
 
 6. If this changes the **frontier** of available tickets, kick off more **implementer subagents** to work on the new tickets. This allows for maximum concurrency.
 
-7. Once all tickets are complete, call the Skill tool with `simplify` on the integration branch, then with `code-review`. Fix all issues raised by the code review in a single fresh **implementer subagent**.
+7. Once all tickets are complete, call the Skill tool with `simplify` on the integration branch, then with `code-review`, then, if `AGENTS.md` or `CODING_STANDARDS.md` has a Policy section, with `policy`. Fix all issues raised by these reviews in a single fresh **implementer subagent**.
 
 8. If a draft PR exists, mark it ready for review. Otherwise, resolve each ticket the way the issue tracker closes work, and report the integration branch.
 

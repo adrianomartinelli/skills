@@ -27,6 +27,20 @@ throwaway script that reads a file once needs no contract.
 4. **Test the writer through its reader.** The writer's test reads the output with the code that
    consumes it downstream, not with the writer's own idea of the layout.
 
+## When you review a diff
+
+Report only; change no files. List every boundary the diff adds or changes, with its writer, its
+reader and what crosses. If there is none, report "no boundary" and stop. For each boundary,
+check the four steps above, the principles and the warning signs below. Report each violation as:
+
+```
+<file>:<line>  <principle or warning sign>
+problem:  <what the contract fails to promise or check>
+fix:      <the contract change: the model, the field, the refusal, the test through the reader>
+```
+
+The review is complete when every boundary in the diff is either a finding or named as sound.
+
 ## Principles
 
 ### Make illegal states unrepresentable

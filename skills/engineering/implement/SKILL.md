@@ -12,6 +12,4 @@ Call the Skill tool with "tdd" where possible, at pre-agreed seams.
 
 Run typechecking regularly, single test files regularly, and the full test suite once at the end.
 
-Once done, call the Skill tool with "simplify" to clean up the work, then with "code-review" to review it.
-
-Commit your work to the current branch.
+Record the commit you start from. Once done, commit your work to the current branch, then call the Skill tool with "review-loop", with yourself as the implementer and that commit as the base. Then call it with "code-review", then, if `AGENTS.md` or `CODING_STANDARDS.md` has a Policy section, with "policy".
