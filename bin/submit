@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# Submit one command as a Slurm job that runs in the snapshot of a commit, and print the job ID.
+#
+#   submit --name <name> [--environment <env>] [--commit <sha>] [sbatch flags...] -- <command...>
+#
+# Outside a snapshot it creates the snapshot of --commit (default HEAD) with create-snapshot. Inside
+# a finished snapshot (snapshot.yaml in the working directory) the job runs in that snapshot.
+# Resources and account are the caller's sbatch flags. Logs:
+# <repo>/.logs/<commit>/<name>/<job-id>-<name>.{out,err}. Why: the snapshot skill's SKILL.md.
+set -euo pipefail
+
+usage="usage: submit --name <name> [--environment <env>] [--commit <sha>] [sbatch flags...] -- <command...>"
+name="" environment="" commit=""
+sbatch_args=()
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --name) name=${2:?$usage}; shift 2 ;;
+        --environment) environment=${2:?$usage}; shift 2 ;;
+        --commit) commit=${2:?$usage}; shift 2 ;;
+        --) shift; break ;;
+        --chdir|--chdir=*|-D|-D*|--job-name|--job-name=*|-J|-J*|--output|--output=*|-o|-o*| \
+            --error|--error=*|-e|-e*|--export|--export=*|--parsable|--wrap|--wrap=*)
+            echo "submit sets $1 itself; leave it out" >&2; exit 2 ;;
+        *) sbatch_args+=("$1"); shift ;;
+    esac
+done
+[[ -n "$name" && $# -gt 0 ]] || { echo "$usage" >&2; exit 2; }
+# One segment: it is also the job name, and %x in the log path must not add a folder.
+[[ "$name" =~ ^[A-Za-z0-9._-]+$ && "$name" != . && "$name" != .. ]] \
+    || { echo "--name needs one segment of letters, digits, . _ or -" >&2; exit 2; }
+
+if [[ -f snapshot.yaml ]]; then
+    # A pinned session's own job: it runs in this snapshot, which cannot install a missing
+    # environment (no network on a compute node, and create-snapshot refuses to run here).
+    [[ -z "$commit" ]] || { echo "inside a snapshot the job runs its commit; leave out --commit" >&2; exit 2; }
+    snapshot=$(pwd -P)
+    commit=$(sed -n 's/^commit: //p' snapshot.yaml)
+    if [[ -f pixi.lock && ! -d ".pixi/envs/${environment:-default}" ]]; then
+        echo "environment ${environment:-default} is not installed in this snapshot: submit from the" \
+            "live checkout, which installs it" >&2
+        exit 1
+    fi
+    mkdir -p ".logs/$name"
+    logs="$(cd .logs && pwd -P)/$name"
+else
+    repo_root=$(git rev-parse --show-toplevel)
+    # Resolved here and passed on: create-snapshot refuses an implicit HEAD while any tracked file
+    # has uncommitted changes, including those of another session in this checkout.
+    commit=$(git rev-parse --verify --quiet "${commit:-HEAD}^{commit}") \
+        || { echo "not a commit in $repo_root" >&2; exit 1; }
+    git -C "$repo_root" diff-index --quiet HEAD -- \
+        || echo "note: uncommitted changes are not in the job; it runs commit ${commit:0:7}" >&2
+    snapshot=$("$(dirname "${BASH_SOURCE[0]}")/create-snapshot" --commit "$commit" --log "$name" \
+        ${environment:+--environment "$environment"} | tail -1)
+    logs="$repo_root/.logs/$commit/$name"
+fi
+
+run=$(printf ' %q' pixi run --frozen --no-install ${environment:+-e "$environment"} "$@")
+# --export=NONE: the submitter's variables would otherwise override the snapshot's .env. Slurm then
+# loads the user's login environment on the node, which puts pixi on PATH. PIXI_FROZEN and
+# PIXI_NO_INSTALL also hold for a `pixi run` inside the command. exec: a signal Slurm sends to the
+# batch shell (--signal=B:...) reaches pixi, not a bash that would not pass it on.
+sbatch --parsable --export=NONE --chdir="$snapshot" --job-name="$name" \
+    --output="$logs/%j-%x.out" --error="$logs/%j-%x.err" ${sbatch_args[@]+"${sbatch_args[@]}"} <<EOF
+#!/bin/bash
+export PIXI_FROZEN=true PIXI_NO_INSTALL=true
+exec$run
+EOF

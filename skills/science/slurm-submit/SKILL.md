@@ -19,7 +19,7 @@ project's array script hard-coded a partition/QOS pair that no longer existed on
 fix was a `--partition`/`--qos` override on the `sbatch` command line, not a file edit, precisely
 because nothing forced those values to live in a versioned file in the first place.)
 
-Prefer `sbatch --wrap='<command>'` (or a heredoc for a multi-line command), with the directives
+Prefer `submit [sbatch flags] -- <command>` (the `snapshot` skill), with the directives
 passed as `sbatch` flags and the command documented in a project doc (e.g. `docs/slurm-runs.md`)
 rather than encoded in a tracked script. Changing a value is then editing the command you paste at
 submit time, not editing and re-snapshotting a file.
@@ -99,18 +99,18 @@ Combines `slurm-ops`'s "canary before fan-out" with the `snapshot` skill into on
 
 **Already in a snapshot? Then skip steps 1 and 2.** If `snapshot.yaml` is at the root of your
 working directory, you run in a finished snapshot (a pinned agent session, a job's own working
-directory): submit from it with `--chdir=<that directory>`. The job then runs exactly the commit
-you run, so it is already pinned, and `create_snapshot.sh` refuses to run there
+directory): `submit` from there runs the job in that snapshot. The job then runs exactly the commit
+you run, so it is already pinned, and `create-snapshot` refuses to run there
 anyway. Detect it by `snapshot.yaml`, never by git: a snapshot has no `.git`, so git walks up to
 the live checkout and reports the checkout's commit and status, not the snapshot's.
 
 1. **Commit** whatever the job will run. A snapshot extracts a commit, so uncommitted work is
    simply absent from the job.
-2. **Snapshot** that commit with the `snapshot` skill's `create_snapshot.sh --log <name>`, from the
-   project root. It prints the snapshot path; `<name>` is the script or skill submitting the job
-   and groups its logs under `.logs/<commit>/<name>/`. The `snapshot` skill owns why snapshots
-   exist, the layout, the logs, and how a job runs in one. A job submitted from inside a snapshot
-   (a pinned agent's own job) runs in that snapshot and skips this step.
+2. **Submit with `submit`** (the `snapshot` skill): it snapshots the commit with
+   `create-snapshot`, then runs `sbatch` in the snapshot with the logs pinned under
+   `.logs/<commit>/<name>/`. The `snapshot` skill owns why snapshots exist, the layout, the logs,
+   and the full command. A test suite or a smoke run is not such a job: it runs from the checkout
+   with `srun` (the `snapshot` skill, "When to snapshot").
 3. **Canary only when jobs will share one submission mechanism -- not by default.** A canary exists
    to catch a bug that would otherwise break *every* job in a batch the same way (a bad path, a
    broken per-task lookup, a wrong flag copy-pasted N times). A single independent training run --
@@ -118,28 +118,27 @@ the live checkout and reports the checkout's commit and status, not the snapshot
    nothing to fan out, so submit it directly and skip the canary step entirely.
 
    The case that *does* need one: several jobs that are the same training/model varying only a
-   parameter such as fold or seed. Default to **plain terminal `sbatch --wrap='...'` per job**,
+   parameter such as fold or seed. Default to **one plain terminal `submit` per job**,
    not a Slurm array with a `.sbatch` file and an index-lookup table to maintain -- for an
-   enumerable sweep (a handful of folds/seeds), one `--wrap` invocation per job is less to get
+   enumerable sweep (a handful of folds/seeds), one `submit` per job is less to get
    wrong and nothing to keep in sync with a separate script. In that shape, the "canary" is simply
    **the first real job**, submitted exactly the way the rest will be:
 
    ```bash
-   sbatch --account=<acct> --partition=<p> --qos=<qos> --gres=gpu:1 --time=<h>:00:00 \
-     --chdir=<snapshot> --job-name=fold-0 \
-     --output=<repo>/.logs/<commit>/train/%j-%x.out --error=<repo>/.logs/<commit>/train/%j-%x.err \
-     --wrap="pixi run --frozen --no-install python <entry point> --fold=0 ..."
+   submit --name fold-0 --environment <env> \
+     --account=<acct> --partition=<p> --qos=<qos> --gres=gpu:1 --time=<h>:00:00 \
+     -- python <entry point> --fold=0 ...
    ```
 
-   **`--frozen --no-install` is not optional**, and both flags are written out: the jobs of a sweep
-   start together in one snapshot, and a plain `pixi run` would install into its environment from
-   each of them at once (the `snapshot` skill, "Why snapshots exist").
+   `submit` runs the command with `pixi run --frozen --no-install`, which is not optional: the jobs
+   of a sweep start together in one snapshot, and a plain `pixi run` would install into its
+   environment from each of them at once (the `snapshot` skill, "Why snapshots exist").
 
-   **A variable reaches the job only through `--export`.** A cluster can set `SBATCH_EXPORT=NONE`
-   in the login environment (record it in `docs/hpc.md`), and then a `VAR=x sbatch ...` prefix is
-   dropped with no error. Pass it as `--export=VAR=value`, without `ALL`: `ALL` brings back the whole
-   submitting shell's environment, a live checkout's pixi activation included. The job needs no
-   variable to know its commit: it runs in the snapshot, whose folder name is the commit.
+   **A variable reaches the job only through the command.** `submit` sets `--export=NONE`, so the
+   submitting shell's variables (a live checkout's pixi activation included) never reach the job,
+   and a `VAR=x submit ...` prefix is dropped. Put it in the command: `-- env VAR=x python ...`. The
+   job needs no variable to know its commit: it runs in the snapshot, whose folder name is the
+   commit.
 
    If it's green, its output is a **kept datapoint**, not a throwaway probe -- there is no separate
    canary-only output tree for this case, because the run and the canary are the same job. Submit
@@ -151,7 +150,7 @@ the live checkout and reports the checkout's commit and status, not the snapshot
    **If a sweep is large enough that an array genuinely is the right tool** (dozens-plus jobs,
    input selected by `$SLURM_ARRAY_TASK_ID`), canary through the *exact* fan-out mechanism, not a
    hand-equivalent stand-in -- a one-task array job doing the same lookup, not a single
-   `sbatch --wrap=...` with the value filled in directly. A hand-crafted canary can pass while the
+   `submit` with the value filled in directly. A hand-crafted canary can pass while the
    actual array-lookup plumbing is broken. Concretely bit us once: `mktemp` put a job's input list
    in `/tmp`, which is local to the *login* node and invisible to compute nodes -- a hand-invoked
    canary looked fine, and every task in a real 4407-task fan-out then exited 0 having silently

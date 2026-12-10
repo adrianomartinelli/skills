@@ -2,18 +2,21 @@
 # Freeze one commit in <repo>/.snapshots/<commit>/ (its files, its own pixi environment, a copy of
 # .env, snapshot.yaml written last) and print the snapshot's path. Run from the live checkout.
 #
-#   bash <snapshot skill dir>/create_snapshot.sh [--commit <sha>] [--log <name>]...
+#   create-snapshot [--commit <sha>] [--log <name>]... [--environment <name>]
 #
-# Safe to call again: a finished snapshot is reused, only the log folders are added; an unfinished
-# one (no snapshot.yaml) is finished. Why each step exists: SKILL.md next to this file.
+# Safe to call again, also at the same time: one call per commit builds, the others wait for it. A
+# finished snapshot is reused and only gets the log folders and a missing --environment; an
+# unfinished one (no snapshot.yaml) is finished. Why each step exists: the snapshot skill's SKILL.md.
 set -euo pipefail
 
-usage="usage: create_snapshot.sh [--commit <sha>] [--log <name>]..."
+usage="usage: create-snapshot [--commit <sha>] [--log <name>]... [--environment <name>]"
 commit=""
+environment=""
 logs=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --commit) commit=${2:?$usage}; shift 2 ;;
+        --environment) environment=${2:?$usage}; shift 2 ;;
         --log)
             # A relative path below .logs/<commit>/: no leading /, no empty, . or .. segment.
             [[ "${2:-}" =~ ^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$ \
@@ -27,7 +30,7 @@ done
 repo_root=$(git rev-parse --show-toplevel)
 # A snapshot has no .git, so git there finds the live checkout and its HEAD, not the snapshot's.
 if [[ "$(pwd -P)/" == "$(cd "$repo_root" && pwd -P)/.snapshots/"* ]]; then
-    echo "run create_snapshot from the live checkout, not from a snapshot" >&2
+    echo "run create-snapshot from the live checkout, not from a snapshot" >&2
     exit 1
 fi
 cd "$repo_root"
@@ -52,13 +55,51 @@ log_dir="$repo_root/.logs/$commit"
 mkdir -p "$log_dir"
 for name in ${logs[@]+"${logs[@]}"}; do mkdir -p "$log_dir/$name"; done
 
-if [[ -f "$snapshot/snapshot.yaml" ]]; then
+# Finished and nothing to install: no lock needed.
+if [[ -f "$snapshot/snapshot.yaml" && -z "$environment" ]]; then
     echo "$snapshot"
     exit 0
 fi
 
+# One builder per commit: parallel calls (a fold loop) would otherwise extract and install into the
+# same folder at once. mkdir is atomic, also on the shared filesystems of a cluster, where flock is
+# not reliable. A lock left by a killed call is never taken over automatically: two waiters could
+# both take it over and both build.
+lock="$repo_root/.snapshots/.lock-$commit"
+mkdir -p "$repo_root/.snapshots"
+host=$(hostname)
+waiting=""
+until mkdir "$lock" 2>/dev/null; do
+    owner=$(cat "$lock/owner" 2>/dev/null || true)  # empty: the owner has not written it yet
+    read -r owner_host owner_pid _ <<<"$owner" || true
+    if [[ "$owner_host" == "$host" && -n "$owner_pid" ]] && ! kill -0 "$owner_pid" 2>/dev/null; then
+        echo "stale lock $lock: process $owner_pid on $host no longer runs. Remove it" \
+            "(rm -r $lock) and run again" >&2
+        exit 1
+    fi
+    if [[ -n "$owner" && "$waiting" != "$owner" ]]; then
+        waiting=$owner
+        echo "waiting for the snapshot of $commit, built by $owner. If that call is dead, remove" \
+            "$lock" >&2
+    fi
+    sleep 2
+done
+trap 'rm -r "$lock"' EXIT
+trap 'exit 130' INT TERM  # so the EXIT trap removes the lock on Ctrl-C and kill
+echo "$host $$ $(date -u +%FT%TZ)" > "$lock/owner"
+
 exec 2> >(tee -a "$log_dir/snapshot.log" >&2)
-echo "$(date -u +%FT%TZ) create_snapshot $commit" >&2
+echo "$(date -u +%FT%TZ) create-snapshot $commit${environment:+ --environment $environment}" >&2
+
+if [[ -f "$snapshot/snapshot.yaml" ]]; then
+    # Finished by an earlier call: add the environment this job needs. --frozen: the lock was
+    # checked when the snapshot was built. pixi skips an environment that is installed already.
+    if [[ -n "$environment" && -f "$snapshot/pixi.lock" ]]; then
+        (cd "$snapshot" && pixi install -e "$environment" --frozen) >&2
+    fi
+    echo "$snapshot"
+    exit 0
+fi
 
 # A relative path resolves against the working directory: from a snapshot that is a folder inside
 # the snapshot, not the real data, and it fails as "no data", not as an error.
@@ -83,8 +124,9 @@ if [[ -f .env ]]; then cp .env "$snapshot/.env"; fi
 lock_sha=null
 if [[ -f "$snapshot/pixi.lock" ]]; then
     # One environment per snapshot, installed from the commit's own lock: nothing outside the
-    # snapshot can change it. --all: a job may run `pixi run -e <env>`, and a compute node has no
-    # network to install a missing one.
+    # snapshot can change it. Without --environment, --all: a job may run `pixi run -e <env>`, and
+    # a compute node has no network to install a missing one. With it, only that environment, as a
+    # large one would otherwise be installed into every snapshot; a later call adds others.
     mode=--locked
     # An editable dependency outside the repo (`path = "../sibling"`) resolves against the
     # snapshot's folder, where it does not exist: link it to its real place. pixi's lock check
@@ -98,7 +140,8 @@ if [[ -f "$snapshot/pixi.lock" ]]; then
         mode=--frozen
     done < <(cat "$snapshot/pyproject.toml" "$snapshot/pixi.toml" 2>/dev/null | sed -nE \
         's/^[^#=]+=[[:space:]]*\{[[:space:]]*path[[:space:]]*=[[:space:]]*"([^"]+)"[[:space:]]*,[[:space:]]*editable[[:space:]]*=[[:space:]]*true.*/\1/p')
-    (cd "$snapshot" && pixi install --all "$mode") >&2
+    if [[ -n "$environment" ]]; then which=(-e "$environment"); else which=(--all); fi
+    (cd "$snapshot" && pixi install "${which[@]}" "$mode") >&2
     lock_sha=$({ sha256sum 2>/dev/null || shasum -a 256; } < "$snapshot/pixi.lock" | cut -d' ' -f1)
 fi
 

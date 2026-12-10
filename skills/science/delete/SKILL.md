@@ -7,7 +7,7 @@ description: Guard for every delete that an agent does. Deletes a path only if i
 
 `AGENTS.md` ART-6 sends every delete that an agent does to this skill. Everything below
 `OUTPUTS_DIR`, `<repo>/.snapshots/` and `<repo>/.envs/` is reproducible: the code writes the
-outputs again, `create_snapshot.sh` builds a snapshot again from its commit, and an environment is
+outputs again, `create-snapshot` builds a snapshot again from its commit, and an environment is
 built again from its lock file. Delete obsolete paths there as the work needs.
 Every other path stays: input data under `DATA_DIR`, code, `.logs/`. Ask the user to delete such
 a path.
